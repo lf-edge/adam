@@ -217,6 +217,26 @@ func templateAttest(manager driver.DeviceManager, u uuid.UUID, quote *attest.ZAt
 	return nil
 }
 
+// markAttested records in the device options that the device passed
+// attestation. The options are read again rather than taken from the caller,
+// because quoteValidate and templateAttest store their own updates to them
+// (the received PCR template and event log), which writing back an older copy
+// would discard.
+func markAttested(manager driver.DeviceManager, u uuid.UUID) {
+	deviceOptions, err := getDeviceOptions(manager, u)
+	if err != nil {
+		log.Printf("Cannot get device options: %s", err)
+		return
+	}
+	if deviceOptions.Attested {
+		return
+	}
+	deviceOptions.Attested = true
+	if err := setDeviceOptions(manager, u, deviceOptions); err != nil {
+		log.Printf("Cannot store device options: %s", err)
+	}
+}
+
 func attestProcess(manager driver.DeviceManager, u uuid.UUID, b []byte) ([]byte, int, error) {
 	msg := &attest.ZAttestReq{}
 	if err := proto.Unmarshal(b, msg); err != nil {
@@ -279,12 +299,7 @@ func attestProcess(manager driver.DeviceManager, u uuid.UUID, b []byte) ([]byte,
 		// no data provided, assume that TPM disabled
 		if msg.Quote == nil || len(msg.Quote.GetPcrValues()) == 0 {
 			response.QuoteResp.Keys = nil
-			if !deviceOptions.Attested {
-				deviceOptions.Attested = true
-				if err := setDeviceOptions(manager, u, deviceOptions); err != nil {
-					log.Printf("Cannot store device options: %s", err)
-				}
-			}
+			markAttested(manager, u)
 			break
 		}
 
@@ -306,12 +321,7 @@ func attestProcess(manager driver.DeviceManager, u uuid.UUID, b []byte) ([]byte,
 			}
 		}
 
-		if !deviceOptions.Attested {
-			deviceOptions.Attested = true
-			if err := setDeviceOptions(manager, u, deviceOptions); err != nil {
-				log.Printf("Cannot store device options: %s", err)
-			}
-		}
+		markAttested(manager, u)
 
 	case attest.ZAttestReqType_Z_ATTEST_REQ_TYPE_STORE_KEYS:
 		response.RespType = attest.ZAttestRespType_Z_ATTEST_RESP_TYPE_STORE_KEYS
